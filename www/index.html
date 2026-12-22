@@ -185,6 +185,11 @@ h1{font-family:var(--display);font-weight:700;font-size:1.6rem;letter-spacing:.0
 .tb-file{position:relative;overflow:hidden;cursor:pointer}.tb-file input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .tip{margin:0;font-size:.8rem;color:var(--muted);border-left:3px solid var(--accent);padding-left:8px}
 .plan{display:grid;gap:10px}
+.planpop{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 10px);transform:translateX(-50%);z-index:90;width:min(94vw,560px);display:grid;gap:6px}
+.planpop[hidden]{display:none}
+.planpop .mb-plan{margin:0;box-shadow:0 10px 30px rgba(0,0,0,.28);font-size:1.05rem}
+.planhint{margin:6px 0 0;padding:8px 10px;border-radius:10px;background:#fff4d6;color:#4a3300;border:1px solid #f0b429;font-size:.92rem}
+.pr-note .warn{color:var(--bad)}
 .mb-restore{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.88rem;background:var(--bg);border:1px dashed var(--line);border-radius:10px;padding:8px 10px}
 .mb-restore button{font-weight:700}
 .planrow{position:relative;display:grid;gap:8px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--bg)}
@@ -686,7 +691,8 @@ function renderInfo(c,pos){
     p='Perimeter defense against the opponent\'s outside hitter. Right front and middle form the block, left front pulls off for tips, right back digs line and left back digs cross-court.';
   }
   const has=!!S.ov[vkey(st)];
-  document.getElementById('info').innerHTML=`<h2>${title}${chip}</h2><p>${p}</p>`+
+  const ph=matchOn()?[]:planEval(false);
+  document.getElementById('info').innerHTML=`<h2>${title}${chip}</h2><p>${p}</p>`+(ph.length?`<p class="planhint"><b>Game plan:</b> ${ph.map(d=>`${esc(d.inP.label)} subs in for ${esc(d.outP.label)} (${esc(d.why)})`).join('; ')}. In Match mode you'll get an alert here.</p>`:'')+
     (viol.length?`<ul class="viol">${viol.map(v=>`<li>${v.msg}</li>`).join('')}</ul>`:'')+
     `<div class="row-actions">${has?'<button class="linkbtn" id="resetView" data-resetview>↺ Reset to default</button>':''}<span class="hint">${has?'You moved players on this step.':'Drag players to adjust. Gold ring = setter.'}</span></div>`;
   document.querySelectorAll('.tok').forEach(t=>t.classList.toggle('bad',viol.some(v=>v.ids.includes(t.dataset.id))));
@@ -796,11 +802,11 @@ document.addEventListener('click',e=>{
   if(b.dataset.sys){stopPlay();S.sys=b.dataset.sys;
     const t=curTeam();if(t&&!snapTeam().length&&!matchOn()){loadTeam(t);setTimeout(()=>toast(`Loaded ${t.name} into the ${S.sys} lineup.`),50);}
     save();renderPanel();render();}
-  else if(b.dataset.mode){stopPlay();S.mode=b.dataset.mode;save();render();}
-  else if(b.dataset.rot){stopPlay();S.rot=+b.dataset.rot;save();tick();render();}
+  else if(b.dataset.mode){stopPlay();S.mode=b.dataset.mode;save();render();if(matchOn())planCheck();}
+  else if(b.dataset.rot){stopPlay();S.rot=+b.dataset.rot;save();tick();render();if(matchOn())planCheck();}
   else if(b.dataset.step){stopPlay();S.step=+b.dataset.step;save();tick();render();}
-  else if(b.id==='rotPrev'){stopPlay();S.rot=S.rot===1?6:S.rot-1;save();render();}
-  else if(b.id==='rotNext'){stopPlay();S.rot=S.rot===6?1:S.rot+1;save();render();}
+  else if(b.id==='rotPrev'){stopPlay();S.rot=S.rot===1?6:S.rot-1;save();render();if(matchOn())planCheck();}
+  else if(b.id==='rotNext'){stopPlay();S.rot=S.rot===6?1:S.rot+1;save();render();if(matchOn())planCheck();}
   else if(b.id==='fsBtn'){enterFocus();}
   else if(b.id==='fsExit'){exitFocus();}
   else if(b.id==='matchBtn'){openMatch();}
@@ -990,28 +996,50 @@ function slotZone(idx,rot){return rotZ(idx+1,(rot||S.rot)-1);}
 function pairInfo(r,ros){ros=ros||roster();const a=ros.find(x=>x.k===r.front),b=ros.find(x=>x.k===r.back);
   if(!a||!b||r.front===r.back)return null;const c=a.court?a:b.court?b:null;if(!c||(a.court&&b.court))return {a,b,bad:a.court&&b.court?'both':'none'};
   return {a,b,c};}
-function dueSubs(){if(!matchOn()||S.match.pick)return [];const m=S.match,ros=roster(),out=[];
+function ruleWhen(r){return r.when||'rot';}
+function planEval(live){const m=S.match,ros=roster(),out=[];
   plan().forEach((r,k)=>{
-    if(r.t==='pair'){const pi=pairInfo(r,ros);if(!pi||!pi.c)return;const front=isFront(slotZone(pi.c.idx)),want=front?pi.a:pi.b,other=front?pi.b:pi.a;
-      if(!want.court)out.push({k,inP:want,outP:other,slot:pi.c.id,why:front?'front row':'back row'+(slotZone(pi.c.idx)===1&&S.mode==='serve'?', serving':''),sig:`${k}|${m.set}|${S.rot}|${want.k}`});}
-    else if(r.t==='rot'&&r.rot===S.rot){const a=ros.find(x=>x.k===r.in),b=ros.find(x=>x.k===r.out);
-      if(a&&b&&!a.court&&b.court&&!(m.planDone||{})[`${k}|${m.set}`])out.push({k,inP:a,outP:b,slot:b.id,why:'rotation '+r.rot,sig:`${k}|${m.set}|${S.rot}|r`,once:true});}});
-  return out.filter(d=>!(m.planSkip||{})[d.sig]);}
+    if(r.t==='pair'){const pi=pairInfo(r,ros);if(!pi||!pi.c)return;const z=slotZone(pi.c.idx),front=isFront(z),want=front?pi.a:pi.b,other=front?pi.b:pi.a;
+      if(!want.court)out.push({k,inP:want,outP:other,slot:pi.c.id,why:front?'front row':(z===1?'back row, serving':'back row'),sig:`${k}|${live?m.set:0}|${S.rot}|${want.k}`});}
+    else if(r.t==='rot'){const a=ros.find(x=>x.k===r.in),b=ros.find(x=>x.k===r.out);if(!a||!b||a.court||!b.court)return;
+      const w=ruleWhen(r),z=slotZone(b.idx);let hit=false,why='';
+      if(w==='serve'){hit=z===1;why=`${b.label} rotates to serve`;}
+      else if(w==='front'){hit=z===4;why=`${b.label} rotates to the front row`;}
+      else{hit=r.rot===S.rot;why='rotation '+r.rot;}
+      if(!hit)return;
+      if(live&&w==='rot'&&(m.planDone||{})[`${k}|${m.set}`])return;
+      out.push({k,inP:a,outP:b,slot:b.id,why,sig:`${k}|${live?m.set:0}|${S.rot}|r`,once:w==='rot'});}});
+  return out;}
+function dueSubs(){if(!matchOn()||S.match.pick)return [];const m=S.match;return planEval(true).filter(d=>!(m.planSkip||{})[d.sig]);}
 let _beepCtx=null;
-function beep(){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;_beepCtx=_beepCtx||new C();const c=_beepCtx,t=c.currentTime;
-  [880,1175].forEach((f,i)=>{const o=c.createOscillator(),g=c.createGain();o.frequency.value=f;o.type='sine';g.gain.setValueAtTime(0,t+i*.18);g.gain.linearRampToValueAtTime(.25,t+i*.18+.02);g.gain.exponentialRampToValueAtTime(.001,t+i*.18+.16);o.connect(g).connect(c.destination);o.start(t+i*.18);o.stop(t+i*.18+.18);});}catch(e){}
-  try{const h=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.Haptics;if(h&&h.notification)h.notification({type:'WARNING'});else if(navigator.vibrate)navigator.vibrate([120,60,120]);}catch(e){}}
+function audioCtx(){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return null;
+  try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}
+  _beepCtx=_beepCtx||new C();if(_beepCtx.state==='suspended')_beepCtx.resume();return _beepCtx;}catch(e){return null;}}
+/* iOS only lets a page play sound after a tap: unlock audio on the first tap in Match mode */
+document.addEventListener('pointerdown',()=>{if(matchOn()&&!_beepCtx)audioCtx();},{passive:true});
+function beep(){const c=audioCtx();if(c){try{const t=c.currentTime+.02;
+  [[880,0],[1175,.2],[880,.4],[1175,.6]].forEach(([f,d])=>{const o=c.createOscillator(),g=c.createGain();o.frequency.value=f;o.type='square';
+    g.gain.setValueAtTime(0,t+d);g.gain.linearRampToValueAtTime(.22,t+d+.02);g.gain.exponentialRampToValueAtTime(.001,t+d+.18);o.connect(g).connect(c.destination);o.start(t+d);o.stop(t+d+.2);});}catch(e){}}
+  try{const h=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.Haptics;if(h&&h.notification){h.notification({type:'WARNING'});setTimeout(()=>h.notification({type:'WARNING'}),450);}else if(navigator.vibrate)navigator.vibrate([150,80,150]);}catch(e){}}
 function planCheck(){const m=S.match;if(!m)return;m.planAlerted=m.planAlerted||{};const fresh=dueSubs().filter(d=>!m.planAlerted[d.sig]);
   if(fresh.length){fresh.forEach(d=>m.planAlerted[d.sig]=1);save();beep();}}
 function planAlertHtml(compact){return dueSubs().map((d,n)=>`<div class="mb-plan${compact?' compact':''}" role="alert"><span class="pl-txt"><b>Sub now:</b> ${esc(d.inP.label)} in for ${esc(d.outP.label)}<small> · ${esc(d.why)}</small></span><span class="pl-btns"><button class="go" data-act="planDo" data-n="${n}">Done</button><button data-act="planSkip" data-n="${n}">Skip</button></span></div>`).join('');}
+function renderPlanPop(){let el=document.getElementById('planPop');const html=document.body.classList.contains('focus')?'':planAlertHtml();
+  if(!el){el=document.createElement('div');el.id='planPop';el.className='planpop';document.body.appendChild(el);
+    el.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;e.stopPropagation();(b.dataset.act==='planDo'?planDo:planSkip)(b);});}
+  el.innerHTML=html;el.hidden=!html;}
 function planDo(b){const d=dueSubs()[+(b&&b.dataset.n)||0];if(!d)return;const txt=benchSwap(d.inP.i,d.slot);
   if(d.once){const m=S.match;(m.planDone=m.planDone||{})[`${d.k}|${m.set}`]=1;}
   save();renderPanel();render();toast(txt+' Sub '+S.match.subs+' of '+S.match.subLimit+'.'+(S.mode==='serve'?' '+serverLine():''));planCheck();}
 function planSkip(b){const d=dueSubs()[+(b&&b.dataset.n)||0];if(!d)return;const m=S.match;(m.planSkip=m.planSkip||{})[d.sig]=1;save();render();toast('Skipped. You can still sub from the bench list.');}
-function rotNote(r){const ros=roster(),o=ros.find(x=>x.k===r.out),i=ros.find(x=>x.k===r.in);let t=`Once per set, when you reach rotation ${r.rot}.`;
-  if(o&&o.court){const z=slotZone(o.idx,r.rot);t+=` ${esc(o.label)} is ${z===1?'serving (zone 1)':isFront(z)?'in the front row (zone '+z+')':'in the back row (zone '+z+')'} then${i?`, so ${esc(i.label)} takes that spot`:''}.`;}
-  else if(o)t+=` ${esc(o.label)} starts on the bench.`;
-  return t+' The sub stays in until you change it. Between sets you can restore your starting lineup.';}
+function rotNote(r){const ros=roster(),o=ros.find(x=>x.k===r.out),inn=ros.find(x=>x.k===r.in),w=ruleWhen(r);
+  if(!o||!inn)return 'Pick who comes in and who goes out.';
+  if(r.in===r.out)return 'Pick two different players.';
+  if(inn.court)return `<b class="warn">${esc(inn.label)} is already on the court.</b> Put them on the bench for this sub to happen.`;
+  if(!o.court)return `<b class="warn">${esc(o.label)} is on the bench.</b> Put them in the starting lineup for this sub to happen.`;
+  const zs=[1,2,3,4,5,6].map(n=>slotZone(o.idx,n)),serveRot=zs.indexOf(1)+1,frontRot=zs.indexOf(4)+1;
+  const when=w==='serve'?`when ${esc(o.label)} rotates to serve (rotation ${serveRot} with this lineup)`:w==='front'?`when ${esc(o.label)} rotates to the front row (rotation ${frontRot} with this lineup)`:`in rotation ${r.rot}`;
+  return `${esc(inn.label)} comes in for ${esc(o.label)} ${when}, then stays in. Between sets you can restore your starting lineup.`;}
 function rotList(a){return a.length?a.join(', '):'none';}
 function planPreview(r){const pi=pairInfo(r);if(!pi)return 'Pick two different players.';
   if(pi.bad==='both')return 'Both players are on the court. One of them should start on the bench.';
@@ -1025,20 +1053,21 @@ function planHtml(s){const ros=roster(s),pl=plan(s);
    ?`<div class="planrow"><div class="pr-line"><span class="pr-lab">Front row</span><select data-plan="${k}" data-pf="front" aria-label="Front-row player">${opts(r.front)}</select></div>
       <div class="pr-line"><span class="pr-lab">Back row</span><select data-plan="${k}" data-pf="back" aria-label="Back-row player">${opts(r.back)}</select></div>
       <p class="pr-note">${planPreview(r)}</p><button class="pr-del" data-plan-del="${k}" aria-label="Remove this planned sub">Remove</button></div>`
-   :`<div class="planrow"><div class="pr-line"><span class="pr-lab">In rotation</span><select data-plan="${k}" data-pf="rot" aria-label="Rotation">${[1,2,3,4,5,6].map(n=>`<option${n===r.rot?' selected':''}>${n}</option>`).join('')}</select></div>
-      <div class="pr-line"><span class="pr-lab">Sub in</span><select data-plan="${k}" data-pf="in" aria-label="Player coming in">${opts(r.in)}</select></div>
+   :`<div class="planrow"><div class="pr-line"><span class="pr-lab">Sub in</span><select data-plan="${k}" data-pf="in" aria-label="Player coming in">${opts(r.in)}</select></div>
       <div class="pr-line"><span class="pr-lab">For</span><select data-plan="${k}" data-pf="out" aria-label="Player going out">${opts(r.out)}</select></div>
+      <div class="pr-line"><span class="pr-lab">When</span><select data-plan="${k}" data-pf="when" aria-label="When the sub happens"><option value="serve"${ruleWhen(r)==='serve'?' selected':''}>They rotate to serve</option><option value="front"${ruleWhen(r)==='front'?' selected':''}>They rotate to the front row</option><option value="rot"${ruleWhen(r)==='rot'?' selected':''}>In a set rotation</option></select></div>
+      ${ruleWhen(r)==='rot'?`<div class="pr-line"><span class="pr-lab">Rotation</span><select data-plan="${k}" data-pf="rot" aria-label="Rotation">${[1,2,3,4,5,6].map(n=>`<option${n===r.rot?' selected':''}>${n}</option>`).join('')}</select></div>`:''}
       <p class="pr-note">${rotNote(r)}</p><button class="pr-del" data-plan-del="${k}" aria-label="Remove this planned sub">Remove</button></div>`).join('');
   const log=matchOn()&&S.match.subLog&&S.match.subLog.filter(x=>x.set===S.match.set);
   return `<div class="label">Game plan · planned subs</div>
     ${rows?`<div class="plan">${rows}</div>`:'<p class="blurb">No planned subs yet. Add your front row/back row swaps and any subs you want in a certain rotation.</p>'}
-    <div class="row-actions plan-add"><button class="linkbtn" data-plan-add="pair">+ Front/back row swap</button><button class="linkbtn" data-plan-add="rot">+ Sub in a rotation</button></div>
+    <div class="row-actions plan-add"><button class="linkbtn" data-plan-add="pair">+ Front/back row swap</button><button class="linkbtn" data-plan-add="rot">+ One-way sub</button></div>
     <p class="blurb">In Match mode, you get an alert with a sound when a planned sub is due. Tap Done and the app makes the swap and counts it.</p>
     ${log&&log.length?`<div class="label">Subs this set</div><ol class="sublog">${log.map(x=>`<li><b>${x.us}–${x.them}</b> ${esc(x.txt)}</li>`).join('')}</ol>`:''}`;}
 document.addEventListener('change',e=>{const t=e.target;if(!t.dataset||t.dataset.plan===undefined)return;const r=plan()[+t.dataset.plan];if(!r)return;
   r[t.dataset.pf]=t.dataset.pf==='rot'?+t.value:t.value;save();renderPanel();if(matchOn()){render();planCheck();render();}});
 document.addEventListener('click',e=>{const a=e.target.closest('[data-plan-add]'),d=e.target.closest('[data-plan-del]');if(!a&&!d)return;
-  if(a)plan().push(a.dataset.planAdd==='pair'?{t:'pair',front:'',back:''}:{t:'rot',rot:S.rot,in:'',out:''});
+  if(a)plan().push(a.dataset.planAdd==='pair'?{t:'pair',front:'',back:''}:{t:'rot',when:'serve',rot:S.rot,in:'',out:''});
   else{if(!d.dataset.armed){d.dataset.armed='1';d.textContent='Tap to remove';setTimeout(()=>{if(d.isConnected){delete d.dataset.armed;d.textContent='Remove';}},3000);return;}plan().splice(+d.dataset.planDel,1);}
   save();renderPanel();if(matchOn())render();
   if(a){const rows=document.querySelectorAll('.planrow');const last=rows[rows.length-1];if(last){last.scrollIntoView({block:'nearest',behavior:'smooth'});const sel=last.querySelector('select[data-pf="front"],select[data-pf="in"]');if(sel)sel.focus({preventScroll:true});}}});
@@ -1092,7 +1121,7 @@ const MATCH_ACTS={ptUs:()=>point(true),ptThem:()=>point(false),undo:undoPoint,
   cancelMatch:()=>{S.match.on=false;save();render();},planDo:b=>planDo(b),planSkip:b=>planSkip(b),restoreStart:()=>restoreStart(),openStats:()=>openStats(),fixNums:()=>{if(document.body.classList.contains('focus'))exitFocus();const el=document.querySelector('#panel input.num');const pn=document.getElementById('panel');if(pn)pn.scrollIntoView({behavior:'smooth',block:'start'});if(el)setTimeout(()=>el.focus({preventScroll:true}),400);}};
 function subsCls(m){return m.subs>=m.subLimit?'full':m.subs>=m.subLimit-2?'warn':'';}
 function renderMatch(){
-  checkDupToast();
+  checkDupToast();renderPlanPop();
   const on=matchOn(),mb=document.getElementById('matchBar'),btn=document.getElementById('matchBtn');
   document.body.classList.toggle('matchon',on&&!S.match.pick);if(btn)btn.hidden=on;if(!mb)return;mb.hidden=!on;if(!on){mb.innerHTML='';return;}
   const m=S.match,ball='<span class="mb-ball" aria-label="serving"></span>';
@@ -1111,7 +1140,6 @@ function renderMatch(){
       <button class="mb-team ${usServe?'':'serving'}" data-act="ptThem" aria-label="Point for opponent"><span class="mb-name">Them${usServe?'':ball}</span><span class="mb-pts">${m.them}</span><span class="mb-plus">+1</span></button>
     </div>
     ${dupBanner()}
-    ${planAlertHtml()}
     <div class="mb-tools"><span class="mb-subs ${subsCls(m)}">Subs ${m.subs}/${m.subLimit}</span><button data-act="subMinus" aria-label="One less sub">−</button><button data-act="subPlus" aria-label="One more sub">+</button>
       <button data-act="undo">↶ Undo</button><button data-act="openStats">Stats</button><button data-act="nextSet">Next set</button><button data-act="endMatch">End</button></div>`;
 }
