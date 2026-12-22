@@ -174,6 +174,16 @@ h1{font-family:var(--display);font-weight:700;font-size:1.6rem;letter-spacing:.0
 .prow.bench{grid-template-columns:auto 58px minmax(0,1fr) auto}
 .prow .subsel{max-width:92px;font-weight:600;color:var(--brand);border-color:var(--brand)}
 .submsg{margin:0;font-size:.85rem;font-weight:600;color:var(--ok)}
+.teambox{display:grid;gap:8px;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--bg);margin-bottom:4px}
+.teambox .label{margin:0}
+.tb-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.tb-row select,.tb-row input{min-height:42px;font-weight:600;width:100%}
+.btn-s{min-height:42px;padding:0 16px;border-radius:10px;border:1px solid var(--brand);background:var(--surface);color:var(--brand);font-weight:800}
+.btn-s.primary{background:var(--brand);color:#fff}
+.tmsg{margin:0;font-size:.85rem;color:var(--muted)}.tmsg b{color:var(--bad)}
+.tb-acts{gap:14px;flex-wrap:wrap}
+.tb-file{position:relative;overflow:hidden;cursor:pointer}.tb-file input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.tip{margin:0;font-size:.8rem;color:var(--muted);border-left:3px solid var(--accent);padding-left:8px}
 .plan{display:grid;gap:10px}
 .mb-restore{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.88rem;background:var(--bg);border:1px dashed var(--line);border-radius:10px;padding:8px 10px}
 .mb-restore button{font-weight:700}
@@ -462,7 +472,22 @@ function fresh(){const d={};for(const k in SYS)d[k]=Object.assign({lineup:SYS[k]
   return {sys:'5-1',libero:true,mode:'receive',rot:1,step:2,data:d,ov:{}};}
 let S=fresh();
 try{const raw=localStorage.getItem(KEY);if(raw){const o=JSON.parse(raw);if(o&&o.data){if(!SYS[o.sys])o.sys='5-1';const fd=fresh().data;for(const k in fd)if(!o.data[k])o.data[k]=fd[k];delete o.data['6-6'];S=Object.assign(fresh(),o);}}}catch(e){}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
+let saveWarned=false;
+function save(){const j=JSON.stringify(S);try{localStorage.setItem(KEY,j);return true;}catch(e){}
+  /* storage full: drop per-player detail from the oldest saved matches, then try again */
+  try{(S.matches||[]).slice(20).forEach(m=>(m.log||[]).forEach(x=>{delete x.on;}));localStorage.setItem(KEY,JSON.stringify(S));return true;}catch(e){}
+  if(!saveWarned){saveWarned=true;setTimeout(()=>{try{toast('Your changes could not be saved on this device. Back up your team from the lineup panel.');}catch(x){}},300);}
+  return false;}
+try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});}catch(e){}
+/* another tab or window saved newer data: use it instead of overwriting it later */
+function syncFromStorage(raw){try{raw=raw||localStorage.getItem(KEY);if(!raw||raw===JSON.stringify(S))return;const o=JSON.parse(raw);if(!o||!o.data)return;
+  if(!SYS[o.sys])o.sys='5-1';const fd=fresh().data;for(const k in fd)if(!o.data[k])o.data[k]=fd[k];S=Object.assign(fresh(),o);
+  if(typeof renderPanel==='function'){renderPanel();render();}}catch(e){}}
+addEventListener('storage',e=>{if(e.key===KEY&&e.newValue)syncFromStorage(e.newValue);});
+addEventListener('pageshow',e=>{if(e.persisted)syncFromStorage();});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncFromStorage();});
+setTimeout(()=>{try{if(!teams().length){let best=null,bn=0;for(const k in SYS){const n=snapTeam(k).filter(x=>x.num).length;if(n>bn){bn=n;best=k;}}
+  if(best&&bn>=3){teams().push({id:'t'+Date.now().toString(36),name:'My team',players:snapTeam(best)});S.curTeam=teams()[0].id;save();if(typeof renderPanel==='function')renderPanel();}}}catch(e){}},0);
 
 function info(sys,id){
   const num=(S.data[sys].nums||{})[id]||'';
@@ -671,6 +696,54 @@ function renderInfo(c,pos){
 function numIn(s,id){const v=(S.data[s].nums||{})[id]||'';return `<input type="text" class="num" inputmode="numeric" pattern="[0-9]*" maxlength="2" id="j-${s}-${id}" data-num-for="${id}" value="${v}" placeholder="#" aria-label="Jersey number">`;}
 function bench(s){const d=S.data[s];const BENCH=7;if(!Array.isArray(d.bench)||d.bench.length<BENCH)d.bench=Array.from({length:BENCH},(_,i)=>(d.bench&&d.bench[i])||{name:'',num:'',pos:''});return d.bench;}
 const BPOS=['','S','OH','MB','OPP','DS','L'];
+/* ---------- my teams: rosters saved apart from any one system ---------- */
+function teams(){if(!Array.isArray(S.teams))S.teams=[];return S.teams;}
+function curTeam(){return teams().find(t=>t.id===S.curTeam)||null;}
+function snapTeam(s){s=s||S.sys;const d=S.data[s],def=SYS[s],n=d.nums||{},out=[],add=(num,name,pos)=>{num=num||'';name=(name||'').trim();if(num||name)out.push({num,name,pos:pos||''});};
+  d.lineup.forEach(id=>{const p=info(s,id);add(n[id],d.names[id],p.role);});
+  if(def.shared)add(n.S2,d.names.S2,'S');if(def.lib)add(n.L,d.names.L,'L');
+  bench(s).forEach(b=>add(b.num,b.name,b.pos));
+  const seen=new Set();return out.filter(x=>{const k=x.num?'#'+x.num:'@'+x.name.toLowerCase();if(seen.has(k))return false;seen.add(k);return true;});}
+const sortP=a=>a.slice().sort((x,y)=>(+x.num||999)-(+y.num||999)||x.name.localeCompare(y.name));
+const sameTeam=(a,b)=>{const k=x=>sortP(x).map(q=>(q.num||'')+'|'+(q.name||'').trim().toLowerCase()).join(',');return k(a)===k(b);};
+function loadTeam(t,s){s=s||S.sys;const d=S.data[s],def=SYS[s],pool=t.players.map(x=>Object.assign({},x));
+  const take=f=>{const i=pool.findIndex(f);return i<0?null:pool.splice(i,1)[0];};
+  const want={S:['S','OPP'],OH:['OH','DS',''],MB:['MB'],OPP:['OPP','S','OH']};
+  d.names={};d.nums={};
+  const lib=def.lib?take(x=>x.pos==='L'):null;
+  const fill=(id,role)=>{let q=null;for(const r of (want[role]||[role]))if(!q)q=take(x=>x.pos===r);return q;};
+  const got={};d.lineup.forEach(id=>{got[id]=fill(id,info(s,id).role);});
+  if(def.shared)got.S2=take(x=>x.pos==='S');
+  d.lineup.forEach(id=>{if(!got[id])got[id]=take(x=>x.pos!=='L');});
+  Object.entries(got).forEach(([id,q])=>{if(!q)return;if(q.name)d.names[id]=q.name;if(q.num)d.nums[id]=q.num;});
+  if(lib){if(lib.name)d.names.L=lib.name;if(lib.num)d.nums.L=lib.num;}
+  const BENCH=7,extra=pool.length-BENCH;d.bench=Array.from({length:BENCH},(_,i)=>pool[i]?{name:pool[i].name,num:pool[i].num,pos:pool[i].pos}:{name:'',num:'',pos:''});
+  S.curTeam=t.id;return extra>0?extra:0;}
+function teamStatus(){const t=curTeam();if(!t)return teams().length?'Choose a team and tap Load, or save this lineup as a new team.':'Save this lineup as a team so you can load it into any system, any time.';
+  return sameTeam(t.players,snapTeam())?`${esc(t.name)} is loaded and saved: ${t.players.length} players.`:`<b>Changes not saved to ${esc(t.name)}.</b> Tap Save to keep them.`;}
+function updTeamStatus(){const el=document.getElementById('teamMsg');if(el)el.innerHTML=teamStatus();}
+function standalone(){return !!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform())||!!(navigator.standalone||matchMedia('(display-mode: standalone)').matches);}
+function teamBox(){const ts=teams(),t=curTeam();
+  return `<div class="teambox"><div class="label">My teams</div>
+    ${ts.length?`<div class="tb-row"><select id="teamSel" aria-label="Saved teams">${ts.map(x=>`<option value="${x.id}"${t&&x.id===t.id?' selected':''}>${esc(x.name)} (${x.players.length})</option>`).join('')}</select><button class="btn-s" id="teamLoad">Load</button></div>`:''}
+    <div class="tb-row"><input type="text" id="teamName" maxlength="30" placeholder="Team name, e.g. 14 National" value="${esc(t?t.name:'')}" aria-label="Team name"><button class="btn-s primary" id="teamSave">Save</button></div>
+    <p class="tmsg" id="teamMsg" aria-live="polite">${teamStatus()}</p>
+    <div class="row-actions tb-acts"><button class="linkbtn" id="teamExport">Back up to a file</button><label class="linkbtn tb-file">Restore from a file<input type="file" id="teamImport" accept=".json,application/json"></label>${t?'<button class="linkbtn" id="teamDel">Delete team</button>':''}</div>
+    ${standalone()?'':'<p class="tip">Tip: add this app to your Home Screen and always open it from there. Safari can clear saved data for websites, and a Safari tab and the Home Screen app keep separate copies.</p>'}</div>`;}
+function teamMsg(h){const el=document.getElementById('teamMsg');if(el)el.innerHTML=h;}
+function exportTeams(){const data={app:'Rotation Ready',v:1,saved:new Date().toISOString(),teams:teams(),matches:S.matches||[],data:S.data,sys:S.sys,curTeam:S.curTeam||null};
+  const name=`rotation-ready-backup-${new Date().toISOString().slice(0,10)}.json`,blob=new Blob([JSON.stringify(data)],{type:'application/json'});
+  const P=window.Capacitor&&window.Capacitor.Plugins;
+  if(P&&P.Filesystem&&P.Share){P.Filesystem.writeFile({path:name,data:JSON.stringify(data),directory:'CACHE',encoding:'utf8'}).then(w=>P.Share.share({title:'Rotation Ready backup',url:w.uri})).catch(()=>teamMsg('<b>The backup could not be shared.</b> Try again.'));return;}
+  try{const f=new File([blob],name,{type:'application/json'});if(navigator.canShare&&navigator.canShare({files:[f]})){navigator.share({files:[f],title:'Rotation Ready backup'}).catch(()=>{});return;}}catch(e){}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},2000);}
+function importTeams(file){const r=new FileReader();r.onload=()=>{let o;try{o=JSON.parse(r.result);}catch(e){teamMsg('<b>That file is not a Rotation Ready backup.</b>');return;}
+  if(!o||!Array.isArray(o.teams)){teamMsg('<b>That file is not a Rotation Ready backup.</b>');return;}
+  let added=0,updated=0;o.teams.forEach(t=>{if(!t||!Array.isArray(t.players)||!t.name)return;const ex=teams().find(x=>x.name.toLowerCase()===String(t.name).toLowerCase());
+    if(ex){ex.players=t.players;updated++;}else{teams().push({id:'t'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:String(t.name),players:t.players});added++;}});
+  let mAdded=0;if(Array.isArray(o.matches)){S.matches=S.matches||[];o.matches.forEach(m=>{if(m&&m.id&&!S.matches.some(x=>x.id===m.id)){S.matches.push(m);mAdded++;}});S.matches.sort((a,b)=>String(b.date).localeCompare(String(a.date)));}
+  const empty=!snapTeam().length;if(empty&&o.data&&o.data[S.sys]){for(const k in o.data)if(S.data[k]&&!snapTeam(k).length)S.data[k]=o.data[k];}
+  save();renderPanel();render();teamMsg(`Restored ${added+updated} team${added+updated===1?'':'s'}${mAdded?` and ${mAdded} saved match${mAdded===1?'':'es'}`:''}. Choose a team and tap Load.`);};r.readAsText(file);}
 function benchRows(s){const b=bench(s),slots=[...S.data[s].lineup,...(SYS[s].lib?['L']:[])];
   return b.map((p,i)=>`<div class="prow bench"><select id="bp-${s}-${i}" data-bench-pos="${i}" aria-label="Bench ${i+1} position">${BPOS.map(v=>`<option value="${v}" ${p.pos===v?'selected':''}>${v||'Pos'}</option>`).join('')}</select>
     <input type="text" class="num" inputmode="numeric" pattern="[0-9]*" maxlength="2" id="bj-${s}-${i}" data-bench-num="${i}" value="${p.num||''}" placeholder="#" aria-label="Bench ${i+1} jersey number">
@@ -693,6 +766,7 @@ function renderPanel(){
       <div class="pchip">L</div>${numIn(s,'L')}<input type="text" id="n-${s}-L" data-name-for="L" value="${esc(S.data[s].names.L||'')}" placeholder="Libero" maxlength="18"></div>
       <p class="blurb">The libero replaces whichever middle is in the back row.</p>`:'';
   document.getElementById('panel').innerHTML=`<h3>${s} lineup</h3><p class="blurb">${def.blurb}</p>
+    ${teamBox()}
     <div class="label">Starting zone · jersey # · name</div><div class="plist">${rows.join('')}${s2}${lib}</div><p class="numwarn" id="numWarn"></p>
     <div class="label">Bench · position · # · name</div><div class="plist">${benchRows(s)}</div><p class="submsg" id="subMsg" aria-live="polite"></p>
     <p class="blurb">Use Sub to swap a bench player with someone on the court. The sub takes over that player's spot in the rotation.</p>
@@ -707,7 +781,21 @@ function stopPlay(){if(playT){clearInterval(playT);playT=null;}}
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
   if(b.dataset.s2rot){const d=S.data[S.sys],n=+b.dataset.s2rot,r=s2Rots().slice(),i=r.indexOf(n);if(i>=0)r.splice(i,1);else r.push(n);d.s2rots=r.sort((x,y)=>x-y);save();renderPanel();render();return;}
-  if(b.dataset.sys){stopPlay();S.sys=b.dataset.sys;save();renderPanel();render();}
+  if(b.id==='teamSave'){const nm=(document.getElementById('teamName').value||'').trim().replace(/\s+/g,' ');const ps=snapTeam();
+    if(!nm){teamMsg('<b>Type a team name first.</b>');document.getElementById('teamName').focus();return;}
+    if(!ps.length){teamMsg('<b>Add player names or jersey numbers first.</b>');return;}
+    let t=teams().find(x=>x.name.toLowerCase()===nm.toLowerCase());const isNew=!t;if(!t){t={id:'t'+Date.now().toString(36),name:nm,players:[]};teams().push(t);}
+    t.name=nm;t.players=ps;S.curTeam=t.id;save();renderPanel();teamMsg(`${isNew?'Saved':'Updated'} ${esc(nm)}: ${ps.length} players. Load it into any system from here.`);return;}
+  if(b.id==='teamLoad'){const t=teams().find(x=>x.id===document.getElementById('teamSel').value);if(!t)return;
+    if(!b.dataset.armed&&snapTeam().length&&!sameTeam(snapTeam(),t.players)){b.dataset.armed='1';b.textContent='Replace lineup?';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Load';}},3000);return;}
+    const extra=loadTeam(t);for(const k in S.ov)if(k.startsWith(S.sys+'|'))delete S.ov[k];save();renderPanel();render();
+    teamMsg(`Loaded ${esc(t.name)} into the ${S.sys} lineup. Check the starting zones.${extra?` ${extra} player${extra>1?'s':''} didn't fit on the bench.`:''}`);return;}
+  if(b.id==='teamDel'){const t=curTeam();if(!t)return;if(!b.dataset.armed){b.dataset.armed='1';b.textContent='Tap to delete '+t.name;setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Delete team';}},3000);return;}
+    S.teams=teams().filter(x=>x.id!==t.id);S.curTeam=null;save();renderPanel();teamMsg(`Deleted ${esc(t.name)}. Your lineup is unchanged.`);return;}
+  if(b.id==='teamExport'){save();exportTeams();return;}
+  if(b.dataset.sys){stopPlay();S.sys=b.dataset.sys;
+    const t=curTeam();if(t&&!snapTeam().length&&!matchOn()){loadTeam(t);setTimeout(()=>toast(`Loaded ${t.name} into the ${S.sys} lineup.`),50);}
+    save();renderPanel();render();}
   else if(b.dataset.mode){stopPlay();S.mode=b.dataset.mode;save();render();}
   else if(b.dataset.rot){stopPlay();S.rot=+b.dataset.rot;save();tick();render();}
   else if(b.dataset.step){stopPlay();S.step=+b.dataset.step;save();tick();render();}
@@ -732,22 +820,23 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('input',e=>{
   const ds=e.target.dataset||{};
-  if(ds.benchName!==undefined){bench(S.sys)[+ds.benchName].name=e.target.value.trim();save();return;}
+  if(ds.benchName!==undefined){bench(S.sys)[+ds.benchName].name=e.target.value.trim();save();updTeamStatus();return;}
   if(ds.benchNum!==undefined){const el=e.target,raw=el.value.replace(/\D/g,'').slice(0,2);if(raw!==el.value)el.value=raw;
     const n=parseInt(raw,10),ok=raw===''||(n>=1&&n<=99);el.setAttribute('aria-invalid',!ok);if(!ok)return;
-    bench(S.sys)[+ds.benchNum].num=raw===''?'':String(n);save();numWarn();clearTimeout(window.__nt);window.__nt=setTimeout(render,250);return;}
+    bench(S.sys)[+ds.benchNum].num=raw===''?'':String(n);save();numWarn();updTeamStatus();clearTimeout(window.__nt);window.__nt=setTimeout(render,250);return;}
   const nf=e.target.dataset&&e.target.dataset.numFor;
   if(nf){const el=e.target,raw=el.value.replace(/\D/g,'').slice(0,2);if(raw!==el.value)el.value=raw;
     const n=parseInt(raw,10),ok=raw===''||(n>=1&&n<=99);el.setAttribute('aria-invalid',!ok);
     if(!ok)return;S.data[S.sys].nums=S.data[S.sys].nums||{};if(raw==='')delete S.data[S.sys].nums[nf];else S.data[S.sys].nums[nf]=String(n);
-    save();numWarn();refreshSubOpts();clearTimeout(window.__nt);window.__nt=setTimeout(render,250);return;}
+    save();numWarn();updTeamStatus();refreshSubOpts();clearTimeout(window.__nt);window.__nt=setTimeout(render,250);return;}
   const id=e.target.dataset&&e.target.dataset.nameFor;if(!id)return;
-  S.data[S.sys].names[id]=e.target.value.trim();save();refreshSubOpts();clearTimeout(window.__nt);window.__nt=setTimeout(render,250);
+  S.data[S.sys].names[id]=e.target.value.trim();save();updTeamStatus();refreshSubOpts();clearTimeout(window.__nt);window.__nt=setTimeout(render,250);
 });
 document.addEventListener('change',e=>{
   const t=e.target;
   if(t.id==='libOn'){S.libero=t.checked;save();render();return;}
-  if(t.dataset&&t.dataset.benchPos!==undefined){bench(S.sys)[+t.dataset.benchPos].pos=t.value;save();return;}
+  if(t.id==='teamImport'){const f=t.files&&t.files[0];t.value='';if(f)importTeams(f);return;}
+  if(t.dataset&&t.dataset.benchPos!==undefined){bench(S.sys)[+t.dataset.benchPos].pos=t.value;save();updTeamStatus();return;}
   if(t.dataset&&t.dataset.sub!==undefined){const i=+t.dataset.sub,id=t.value;if(!id)return;
     const b=bench(S.sys)[i];
     if(!b.name&&!b.num){t.value='';const m=document.getElementById('subMsg');if(m){m.style.color='var(--bad)';m.textContent='Add a name or number for that bench spot first.';}return;}
