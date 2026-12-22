@@ -175,6 +175,8 @@ h1{font-family:var(--display);font-weight:700;font-size:1.6rem;letter-spacing:.0
 .prow .subsel{max-width:92px;font-weight:600;color:var(--brand);border-color:var(--brand)}
 .submsg{margin:0;font-size:.85rem;font-weight:600;color:var(--ok)}
 .plan{display:grid;gap:10px}
+.mb-restore{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.88rem;background:var(--bg);border:1px dashed var(--line);border-radius:10px;padding:8px 10px}
+.mb-restore button{font-weight:700}
 .planrow{position:relative;display:grid;gap:8px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--bg)}
 .pr-line{display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:8px;align-items:center}
 .pr-lab{font-size:.8rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
@@ -917,6 +919,10 @@ function planDo(b){const d=dueSubs()[+(b&&b.dataset.n)||0];if(!d)return;const tx
   if(d.once){const m=S.match;(m.planDone=m.planDone||{})[`${d.k}|${m.set}`]=1;}
   save();renderPanel();render();toast(txt+' Sub '+S.match.subs+' of '+S.match.subLimit+'.'+(S.mode==='serve'?' '+serverLine():''));planCheck();}
 function planSkip(b){const d=dueSubs()[+(b&&b.dataset.n)||0];if(!d)return;const m=S.match;(m.planSkip=m.planSkip||{})[d.sig]=1;save();render();toast('Skipped. You can still sub from the bench list.');}
+function rotNote(r){const ros=roster(),o=ros.find(x=>x.k===r.out),i=ros.find(x=>x.k===r.in);let t=`Once per set, when you reach rotation ${r.rot}.`;
+  if(o&&o.court){const z=slotZone(o.idx,r.rot);t+=` ${esc(o.label)} is ${z===1?'serving (zone 1)':isFront(z)?'in the front row (zone '+z+')':'in the back row (zone '+z+')'} then${i?`, so ${esc(i.label)} takes that spot`:''}.`;}
+  else if(o)t+=` ${esc(o.label)} starts on the bench.`;
+  return t+' The sub stays in until you change it. Between sets you can restore your starting lineup.';}
 function rotList(a){return a.length?a.join(', '):'none';}
 function planPreview(r){const pi=pairInfo(r);if(!pi)return 'Pick two different players.';
   if(pi.bad==='both')return 'Both players are on the court. One of them should start on the bench.';
@@ -933,7 +939,7 @@ function planHtml(s){const ros=roster(s),pl=plan(s);
    :`<div class="planrow"><div class="pr-line"><span class="pr-lab">In rotation</span><select data-plan="${k}" data-pf="rot" aria-label="Rotation">${[1,2,3,4,5,6].map(n=>`<option${n===r.rot?' selected':''}>${n}</option>`).join('')}</select></div>
       <div class="pr-line"><span class="pr-lab">Sub in</span><select data-plan="${k}" data-pf="in" aria-label="Player coming in">${opts(r.in)}</select></div>
       <div class="pr-line"><span class="pr-lab">For</span><select data-plan="${k}" data-pf="out" aria-label="Player going out">${opts(r.out)}</select></div>
-      <p class="pr-note">Once per set, when you reach rotation ${r.rot}.</p><button class="pr-del" data-plan-del="${k}" aria-label="Remove this planned sub">Remove</button></div>`).join('');
+      <p class="pr-note">${rotNote(r)}</p><button class="pr-del" data-plan-del="${k}" aria-label="Remove this planned sub">Remove</button></div>`).join('');
   const log=matchOn()&&S.match.subLog&&S.match.subLog.filter(x=>x.set===S.match.set);
   return `<div class="label">Game plan · planned subs</div>
     ${rows?`<div class="plan">${rows}</div>`:'<p class="blurb">No planned subs yet. Add your front row/back row swaps and any subs you want in a certain rotation.</p>'}
@@ -954,7 +960,17 @@ function usName(){return (S.team&&S.team.name)||'Us';}
 function libFor(){if(!SYS[S.sys].lib||!S.libero)return null;const c=lineup();return c.liberoFor?c.liberoFor.id:null;}
 function openMatch(){const k=S.match&&S.match.subLimit||12;archiveMatch();S.match={on:true,pick:true,us:0,them:0,set:1,setsUs:0,setsThem:0,subs:0,subLimit:k,hist:[],log:[],setScores:[],opp:'',event:S.lastEvent||'',date:new Date().toISOString(),id:'m'+Date.now()};save();render();
   const mb=document.getElementById('matchBar');if(mb)mb.scrollIntoView({block:'nearest',behavior:'smooth'});}
-function startSet(weServe){const m=S.match;m.pick=false;S.mode=weServe?'serve':'receive';S.step=2;stopPlay();save();tk();render();
+function lineupSnap(){const d=S.data[S.sys];return JSON.parse(JSON.stringify({sys:S.sys,lineup:d.lineup,names:d.names,nums:d.nums||{},bench:bench(S.sys)}));}
+function lineupDiff(){const m=S.match,a=m&&m.startLineup;if(!a||a.sys!==S.sys)return null;const d=S.data[S.sys],cur=roster(),was=new Set();
+  a.lineup.forEach(id=>{const k=pkey((a.nums||{})[id]||'',a.names[id]||'');if(k)was.add(k);});
+  const now=new Set(cur.filter(x=>x.court).map(x=>x.k));if(JSON.stringify(a.lineup)!==JSON.stringify(d.lineup))return {ins:[],outs:[],order:true};
+  const outs=[...was].filter(k=>!now.has(k)),ins=cur.filter(x=>x.court&&!was.has(x.k)).map(x=>x.label);
+  const lab=k=>{const id=a.lineup.find(i=>pkey((a.nums||{})[i]||'',a.names[i]||'')===k);return plabel((a.nums||{})[id]||'',a.names[id]||'');};
+  return outs.length||ins.length?{ins,outs:outs.map(lab)}:null;}
+function restoreStart(){const m=S.match,a=m&&m.startLineup;if(!a||a.sys!==S.sys)return;const d=S.data[S.sys];
+  d.lineup=a.lineup.slice();d.names=Object.assign({},a.names);d.nums=Object.assign({},a.nums);d.bench=a.bench.map(x=>Object.assign({},x));
+  save();renderPanel();render();toast('Starting lineup restored.');}
+function startSet(weServe){const m=S.match;if(m.set===1||!m.startLineup||m.startLineup.sys!==S.sys)m.startLineup=lineupSnap();m.pick=false;S.mode=weServe?'serve':'receive';S.step=2;stopPlay();save();tk();render();
   toast(weServe?`Set ${m.set}: we serve first. ${serverLine()}`:`Set ${m.set}: we receive first.`);planCheck();render();}
 function serverLine(){const c=lineup();return c.server?`${pName(c.server.id)} serves.`:'';}
 function point(us){const m=S.match;if(!m||m.pick)return;
@@ -984,7 +1000,7 @@ const MATCH_ACTS={ptUs:()=>point(true),ptThem:()=>point(false),undo:undoPoint,
   subPlus:()=>{S.match.subs++;save();render();if(S.match.subs>=S.match.subLimit)toast(`That's ${S.match.subs} of ${S.match.subLimit} subs this set.`);},
   subMinus:()=>{S.match.subs=Math.max(0,S.match.subs-1);save();render();},
   weServe:()=>startSet(true),theyServe:()=>startSet(false),nextSet:b=>nextSet(b),endMatch:b=>endMatch(b),
-  cancelMatch:()=>{S.match.on=false;save();render();},planDo:b=>planDo(b),planSkip:b=>planSkip(b),openStats:()=>openStats(),fixNums:()=>{if(document.body.classList.contains('focus'))exitFocus();const el=document.querySelector('#panel input.num');const pn=document.getElementById('panel');if(pn)pn.scrollIntoView({behavior:'smooth',block:'start'});if(el)setTimeout(()=>el.focus({preventScroll:true}),400);}};
+  cancelMatch:()=>{S.match.on=false;save();render();},planDo:b=>planDo(b),planSkip:b=>planSkip(b),restoreStart:()=>restoreStart(),openStats:()=>openStats(),fixNums:()=>{if(document.body.classList.contains('focus'))exitFocus();const el=document.querySelector('#panel input.num');const pn=document.getElementById('panel');if(pn)pn.scrollIntoView({behavior:'smooth',block:'start'});if(el)setTimeout(()=>el.focus({preventScroll:true}),400);}};
 function subsCls(m){return m.subs>=m.subLimit?'full':m.subs>=m.subLimit-2?'warn':'';}
 function renderMatch(){
   checkDupToast();
@@ -994,6 +1010,7 @@ function renderMatch(){
   if(m.pick){mb.innerHTML=`<div class="mb-pick"><div class="q">Set ${m.set}${m.set>1?` · Sets ${m.setsUs}–${m.setsThem}`:''}: who serves first?</div>
       ${m.set===1?`<div class="row"><input type="text" id="mOpp" class="mb-in" placeholder="Opponent" maxlength="30" value="${esc(m.opp||'')}" aria-label="Opponent"><input type="text" id="mEvent" class="mb-in" list="evList" placeholder="Event or tournament" maxlength="40" value="${esc(m.event||'')}" aria-label="Event or tournament"><datalist id="evList">${events().map(e=>`<option value="${esc(e)}">`).join('')}</datalist></div>`:''}
       <div class="mb-note">Starting in rotation ${S.rot}. Change the rotation or lineup first if you need to.</div>
+      ${m.set>1?(()=>{const df=lineupDiff();return df?`<div class="mb-restore"><span>${df.order?'The lineup order changed since set 1.':`Still on the court from subs: ${esc(df.ins.join(', '))}.`}</span><button data-act="restoreStart">Restore starting lineup${df.outs&&df.outs.length?` (${esc(df.outs.join(', '))} back in)`:''}</button></div>`:'';})():''}
       ${dupBanner()}
       <div class="row"><button class="go" data-act="weServe">We serve</button><button class="go" data-act="theyServe">They serve</button></div>
       <div class="row"><label class="mb-note" for="subLimit">Subs per set</label><select id="subLimit">${[6,12,15,18].map(n=>`<option ${n===m.subLimit?'selected':''}>${n}</option>`).join('')}</select>${m.set===1&&!m.hist.length?'<button data-act="cancelMatch">Cancel</button>':''}</div></div>`;
