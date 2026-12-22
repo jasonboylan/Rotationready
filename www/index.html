@@ -174,7 +174,7 @@ h1{font-family:var(--display);font-weight:700;font-size:1.6rem;letter-spacing:.0
 .prow.bench{grid-template-columns:auto 58px minmax(0,1fr) auto}
 .prow .subsel{max-width:92px;font-weight:600;color:var(--brand);border-color:var(--brand)}
 .submsg{margin:0;font-size:.85rem;font-weight:600;color:var(--ok)}
-.teambox{display:grid;gap:8px;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--bg);margin-bottom:4px}
+.teambox{display:grid;gap:8px;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--bg);margin-top:8px}
 .teambox .label{margin:0}
 .tb-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
 .tb-row select,.tb-row input{min-height:42px;font-weight:600;width:100%}
@@ -766,13 +766,13 @@ function renderPanel(){
       <div class="pchip">L</div>${numIn(s,'L')}<input type="text" id="n-${s}-L" data-name-for="L" value="${esc(S.data[s].names.L||'')}" placeholder="Libero" maxlength="18"></div>
       <p class="blurb">The libero replaces whichever middle is in the back row.</p>`:'';
   document.getElementById('panel').innerHTML=`<h3>${s} lineup</h3><p class="blurb">${def.blurb}</p>
-    ${teamBox()}
     <div class="label">Starting zone · jersey # · name</div><div class="plist">${rows.join('')}${s2}${lib}</div><p class="numwarn" id="numWarn"></p>
     <div class="label">Bench · position · # · name</div><div class="plist">${benchRows(s)}</div><p class="submsg" id="subMsg" aria-live="polite"></p>
     <p class="blurb">Use Sub to swap a bench player with someone on the court. The sub takes over that player's spot in the rotation.</p>
     ${planHtml(s)}
     <div class="legend"><span class="S"><i></i>Setter</span><span class="OH"><i></i>Outside</span><span class="MB"><i></i>Middle</span>${s==='5-1'||s==='5-2'?'<span class="OPP"><i></i>Opposite</span>':''}${def.lib?'<span class="L"><i></i>Libero</span>':''}</div>
-    <div class="row-actions"><button class="linkbtn" id="resetAll">Reset lineup, numbers and moves</button></div>`;
+    <div class="row-actions"><button class="linkbtn" id="resetAll">Reset lineup, numbers and moves</button></div>
+    ${teamBox()}`;
   numWarn();
 }
 
